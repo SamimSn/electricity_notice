@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>برق امروز</title>
+<meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151515" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="برق امروز">
+<style>
+  :root {
+    --bg: #f6f4ef; --card: #fff; --text: #1d1d1d; --muted: #6b6b6b; --line: #ebe8e1;
+    --cut: #c2410c; --cut-soft: #fff1e8; --ok: #15803d; --ok-soft: #e9f7ee;
+    --unk: #6b7280; --unk-soft: #f1f2f4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151515; --card: #1f1f1f; --text: #f1f1f1; --muted: #a3a3a3; --line: #2e2e2e;
+      --cut: #fb923c; --cut-soft: #2c1d13; --ok: #4ade80; --ok-soft: #14261a;
+      --unk: #a1a1aa; --unk-soft: #26262a;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: "Vazirmatn", "Vazir", "Noto Sans Arabic", "Segoe UI", Tahoma, sans-serif;
+    background: var(--bg); color: var(--text);
+    display: flex; align-items: center; justify-content: center;
+    min-height: 100dvh; padding: 24px 16px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  main { width: 100%; max-width: 420px; }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  header svg { width: 28px; height: 28px; flex: none; }
+  h1 { font-size: 1.35rem; margin: 0; }
+  .date { margin: 0 0 18px; color: var(--muted); font-size: 1.05rem; }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 20px;
+    padding: 22px 20px; box-shadow: 0 1px 2px rgba(0,0,0,.04);
+  }
+  .status {
+    border-radius: 14px; padding: 18px; margin-bottom: 16px;
+    background: var(--unk-soft); color: var(--unk);
+  }
+  .status.cut { background: var(--cut-soft); color: var(--cut); }
+  .status.none { background: var(--ok-soft); color: var(--ok); }
+  .status .label { font-size: 1rem; font-weight: 600; }
+  .status .big { font-size: 2rem; font-weight: 700; margin-top: 6px; line-height: 1.3; }
+  .status .hint { margin-top: 8px; font-size: .95rem; }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 10px 2px; font-size: 1rem; }
+  .row span:first-child { color: var(--muted); }
+  footer { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+           margin-top: 14px; color: var(--muted); font-size: .85rem; }
+  button {
+    font: inherit; font-size: .95rem; border: 1px solid var(--line); background: var(--card);
+    color: var(--text); border-radius: 999px; padding: 8px 18px; cursor: pointer;
+  }
+  button:active { transform: scale(.97); }
+  .loading { color: var(--muted); text-align: center; padding: 30px 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#f5a300" d="M13.5 2 4 13.5h6.2L9 22l10-12h-6.4z"/></svg>
+    <h1>برق امروز</h1>
+  </header>
+  <p class="date" id="date">&nbsp;</p>
+
+  <section class="card">
+    <div class="loading" id="loading">در حال دریافت برنامه…</div>
+
+    <div id="result" hidden>
+      <div class="status" id="status">
+        <div class="label" id="label"></div>
+        <div class="big" id="big" hidden></div>
+        <div class="hint" id="hint" hidden></div>
+      </div>
+      <div class="row" id="reserveRow" hidden><span>قطعی احتمالی</span><span id="reserve"></span></div>
+    </div>
+
+    <div id="error" hidden>
+      <div class="status"><div class="label" id="errLabel"></div>
+        <div class="hint" id="errHint"></div></div>
+    </div>
+  </section>
+
+  <footer id="footer" hidden>
+    <span id="updated"></span>
+    <button id="refresh" type="button">به‌روزرسانی</button>
+  </footer>
+</main>
+
+<script>
+const API = "https://modiriattolid.goped.ir:8090/Api/GetSchedule_Web";
+const TOKEN = "7f3c2a91-6d84-4b17-a5e9-2c0f8d6b31a4"; // public token the official site sends
+const BILL_ID = "6420389414329";
+const TZ = "Asia/Tehran";
+
+const $ = (id) => document.getElementById(id);
+const fa = (s) => String(s).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
+const range = (w) => `${fa(w.from)} تا ${fa(w.to)}`;
+const mins = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
+const parts = (fmt) => Object.fromEntries(fmt.formatToParts(new Date()).map((p) => [p.type, p.value]));
+
+function tehranNow() {
+  const p = parts(new Intl.DateTimeFormat("en-US", {
+    timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }));
+  return { iso: `${p.year}-${p.month}-${p.day}`, minutes: +p.hour * 60 + +p.minute, hm: `${p.hour}:${p.minute}` };
+}
+
+function jalaliToday() {
+  const p = parts(new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
+    timeZone: TZ, weekday: "long", day: "numeric", month: "long", year: "numeric",
+  }));
+  return `${p.weekday} ${p.day} ${p.month} ${p.year}`;
+}
+
+function duration(m) {
+  const h = Math.floor(m / 60), r = m % 60;
+  if (!h) return `${fa(r)} دقیقه`;
+  return r ? `${fa(h)} ساعت و ${fa(r)} دقیقه` : `${fa(h)} ساعت`;
+}
+
+async function fetchBlackouts() {
+  let last;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 20000);
+    try {
+      const r = await fetch(`${API}?BillId=${BILL_ID}`,
+                            { headers: { "auth-token": TOKEN }, signal: ctl.signal, cache: "no-store" });
+      const body = await r.json();
+      if (body.Code !== 1 || !body.Result) throw new Error(`API Code=${body.Code} ${body.Description}`);
+      return body.Result.Blackouts || [];
+    } catch (e) {
+      last = e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw last;
+}
+
+function summarize(blackouts, iso) {
+  const e = blackouts.find((b) => b.Date === iso);
+  if (!e) return { status: "unknown", cut: null, reserves: [] };
+  const w = (a, b) => (a && b ? { from: a.slice(0, 5), to: b.slice(0, 5) } : null);
+  const cut = w(e.From, e.To);
+  const reserves = [w(e.Reserve1From, e.Reserve1To), w(e.Reserve2From, e.Reserve2To)].filter(Boolean);
+  return { status: cut ? "cut" : "none", cut, reserves };
+}
+
+let current = null; // { date, blackouts, updated, stale }
+
+function show(view) {
+  for (const id of ["loading", "result", "error"]) $(id).hidden = id !== view;
+  $("footer").hidden = view === "loading";
+}
+
+function render() {
+  const s = summarize(current.blackouts, current.date);
+  const big = $("big"), hint = $("hint");
+  $("status").className = "status " + s.status;
+  big.hidden = hint.hidden = true;
+
+  if (s.status === "cut") {
+    $("label").textContent = "قطعی برق";
+    big.textContent = range(s.cut);
+    big.hidden = false;
+    const now = tehranNow().minutes, from = mins(s.cut.from), to = mins(s.cut.to);
+    if (now < from) hint.textContent = `${duration(from - now)} دیگر شروع می‌شود`;
+    else if (now < to) hint.textContent = `الان برق قطع است · ${duration(to - now)} دیگر وصل می‌شود`;
+    else hint.textContent = "قطعی امروز تمام شد";
+    hint.hidden = false;
+  } else if (s.status === "none") {
+    $("label").textContent = "امروز قطعی ندارد";
+  } else {
+    $("label").textContent = "برنامه امروز هنوز اعلام نشده";
+  }
+
+  $("reserveRow").hidden = s.status === "unknown";
+  $("reserve").textContent = s.reserves.length ? s.reserves.map(range).join("، ") : "ندارد";
+  $("updated").textContent = `به‌روزرسانی ساعت ${fa(current.updated)}`
+    + (current.stale ? " (اتصال نشد، آخرین اطلاعات)" : "");
+  show("result");
+}
+
+let busy = false;
+async function load() {
+  $("date").textContent = jalaliToday();
+  if (busy) return;
+  busy = true;
+  $("refresh").disabled = true;
+  if (current) $("updated").textContent = "در حال به‌روزرسانی…";
+  else show("loading");
+
+  const now = tehranNow();
+  try {
+    current = { date: now.iso, blackouts: await fetchBlackouts(), updated: now.hm, stale: false };
+    localStorage.setItem("last", JSON.stringify(current));
+    render();
+  } catch (e) {
+    console.error(e);
+    const last = JSON.parse(localStorage.getItem("last") || "null");
+    if (last && last.date === now.iso) {
+      current = { ...last, stale: true }; // show today's last good answer
+      render();
+    } else {
+      $("errLabel").textContent = "دریافت برنامه ناموفق بود";
+      $("errHint").textContent = "اتصال اینترنت را بررسی کنید و دوباره امتحان کنید.";
+      $("updated").textContent = "";
+      show("error");
+    }
+  } finally {
+    $("refresh").disabled = false;
+    busy = false;
+  }
+}
+
+$("refresh").addEventListener("click", load);
+// Reopening the app from the home screen often resumes it instead of reloading.
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+setInterval(() => { if (current && !document.hidden && !$("result").hidden) render(); }, 30000);
+load();
+</script>
+</body>
+</html>
